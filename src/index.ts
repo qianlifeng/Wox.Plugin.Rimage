@@ -11,60 +11,14 @@ const appIcon: WoxImage = {
   ImageType: "relative",
   ImageData: "images/app.svg"
 }
-const loadingLottieData = JSON.stringify({
-  v: "5.7.4",
-  fr: 60,
-  ip: 0,
-  op: 60,
-  w: 128,
-  h: 128,
-  nm: "spinner",
-  ddd: 0,
-  assets: [],
-  layers: [
-    {
-      ddd: 0,
-      ind: 1,
-      ty: 4,
-      nm: "spinner",
-      sr: 1,
-      ks: {
-        o: { a: 0, k: 100 },
-        r: {
-          a: 1,
-          k: [
-            { t: 0, s: [0] },
-            { t: 60, s: [360] }
-          ]
-        },
-        p: { a: 0, k: [64, 64, 0] },
-        a: { a: 0, k: [64, 64, 0] },
-        s: { a: 0, k: [100, 100, 100] }
-      },
-      shapes: [
-        {
-          ty: "gr",
-          it: [
-            { ty: "el", p: { a: 0, k: [64, 64] }, s: { a: 0, k: [84, 84] }, nm: "circle" },
-            { ty: "tm", s: { a: 0, k: 0 }, e: { a: 0, k: 72 }, o: { a: 0, k: 0 }, m: 1, nm: "trim" },
-            { ty: "st", c: { a: 0, k: [0.09, 0.47, 1, 1] }, o: { a: 0, k: 100 }, w: { a: 0, k: 10 }, lc: 2, lj: 2, nm: "stroke" },
-            { ty: "tr", p: { a: 0, k: [0, 0] }, a: { a: 0, k: [0, 0] }, s: { a: 0, k: [100, 100] }, r: { a: 0, k: 0 }, o: { a: 0, k: 100 } }
-          ],
-          nm: "spinner-group"
-        }
-      ],
-      ao: 0
-    }
-  ]
-})
 const loadingIcon: WoxImage = {
-  ImageType: "lottie",
-  ImageData: loadingLottieData
+  ImageType: "svg",
+  ImageData: '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path fill="#5da3ef" d="M12 2a10 10 0 1 0 10 10h-3a7 7 0 1 1-7-7z"/><circle cx="12" cy="12" r="3" fill="#dbeafe"/></svg>'
 }
 const doneIcon: WoxImage = {
   ImageType: "svg",
   ImageData:
-    '<svg xmlns="http://www.w3.org/2000/svg" width="128" height="128" viewBox="0 0 128 128"><rect x="12" y="12" width="104" height="104" rx="28" fill="#22C55E"/><path d="M38 66.5 56.5 85 91 43" fill="none" stroke="#FFFFFF" stroke-width="12" stroke-linecap="round" stroke-linejoin="round"/></svg>'
+    '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="#22c55e" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="m8 12 3 3 5-6"/></svg>'
 }
 
 const imageCodecs: Record<string, string> = {
@@ -89,14 +43,10 @@ interface PlatformBinary {
 interface CompressionSettings {
   replaceOriginal: boolean
   stripMetadata: boolean
-  threads?: number
   resize: string
-  resizePolicy: "default" | "downscale" | "upscale"
   jpegQuality: number
   pngEffort: number
-  pngInterlace: boolean
   webpQuality: number
-  webpLossless: boolean
   avifQuality: number
   avifSpeed: number
 }
@@ -113,7 +63,7 @@ interface CompressionItem {
   status: CompressionStatus
 }
 
-export const plugin: Plugin = {
+export const plugin = {
   init: async (ctx: Context, initParams: PluginInitParams) => {
     api = initParams.API
     pluginDirectory = initParams.PluginDirectory || process.cwd()
@@ -121,34 +71,26 @@ export const plugin: Plugin = {
   },
 
   query: async (ctx: Context, query: Query): Promise<Result[]> => {
+    if (query.Type === "input") {
+      return query.Search.trim() === "" ? [{ Title: await tr(ctx, "drop_images_title"), Icon: appIcon }] : []
+    }
+
     if (query.Type !== "selection") {
       return []
     }
 
     if (query.Selection.Type !== "file" || query.Selection.FilePaths.length === 0) {
-      return [
-        {
-          Title: await tr(ctx, "select_images_title"),
-          SubTitle: await tr(ctx, "select_images_subtitle"),
-          Icon: appIcon
-        }
-      ]
+      return []
     }
 
     const imageFiles = getSupportedImageFiles(query.Selection.FilePaths)
 
     if (imageFiles.length === 0) {
-      return [
-        {
-          Title: await tr(ctx, "no_supported_images_title"),
-          SubTitle: await tr(ctx, "supported_formats_subtitle"),
-          Icon: appIcon
-        }
-      ]
+      return []
     }
 
     const previewProperties = await buildPreviewProperties(ctx, imageFiles.length, getImageFilesSize(imageFiles))
-    const previewData = buildPreviewListData(imageFiles.map(file => ({ path: file.path, status: "pending" })))
+    const previewData = buildPreviewListData(imageFiles.map(file => ({ path: file.path, status: "pending", beforeSize: getFileSize(file.path) })))
 
     return [
       {
@@ -171,11 +113,48 @@ export const plugin: Plugin = {
               const files = parseActionFiles(actionContext.ContextData.files)
               await compressFiles(actionCtx, files, actionContext.ResultId)
             }
+          },
+          {
+            Type: "form",
+            Name: await tr(ctx, "custom_compress_action"),
+            PreventHideAfterAction: true,
+            Form: await buildCompressionForm(ctx, imageFiles),
+            ContextData: { files: JSON.stringify(imageFiles.map(file => file.path)) },
+            OnSubmit: async (actionCtx, actionContext) => {
+              await compressFiles(actionCtx, parseActionFiles(actionContext.ContextData.files), actionContext.ResultId, actionContext.Values)
+            }
           }
         ]
       }
     ]
   }
+} satisfies Plugin
+
+async function buildCompressionForm(ctx: Context, files: ImageFile[]) {
+  const fields = [{ key: "resize", defaultValue: "", suffix: "" }]
+  for (const [codec, key, defaultValue] of [
+    ["mozjpeg", "jpeg_quality", "75"],
+    ["webp", "webp_quality", "75"],
+    ["avif", "avif_quality", "50"]
+  ]) {
+    if (files.some(file => file.codec === codec)) fields.push({ key, defaultValue, suffix: "0-100" })
+  }
+  return Promise.all(
+    fields.map(async field => ({
+      Type: "textbox" as const,
+      DisabledInPlatforms: [],
+      IsPlatformSpecific: false,
+      Value: {
+        Key: field.key,
+        Label: await tr(ctx, `setting_${field.key}`),
+        Tooltip: await tr(ctx, `setting_${field.key}_tooltip`),
+        DefaultValue: field.defaultValue,
+        Suffix: field.suffix,
+        MaxLines: 1,
+        Validators: []
+      }
+    }))
+  )
 }
 
 function getSupportedImageFiles(filePaths: string[]): ImageFile[] {
@@ -229,13 +208,14 @@ async function buildPreviewProperties(ctx: Context, fileCount: number, totalSize
   }
 }
 
-function buildPreviewListData(files: Array<{ path: string; status: CompressionStatus; changePercent?: number }>): WoxPreviewListData {
+function buildPreviewListData(files: Array<{ path: string; status: CompressionStatus; beforeSize: number; afterSize?: number; changePercent?: number }>): WoxPreviewListData {
   return {
-    items: files.map(file => buildPreviewListItem(file.path, file.status, file.changePercent))
+    items: files.map(file => buildPreviewListItem(file.path, file.status, file.beforeSize, file.afterSize, file.changePercent))
   }
 }
 
-function buildPreviewListItem(filePath: string, status: CompressionStatus, changePercent?: number): WoxPreviewListItem {
+function buildPreviewListItem(filePath: string, status: CompressionStatus, beforeSize: number, afterSize?: number, changePercent?: number): WoxPreviewListItem {
+  const sizes = afterSize === undefined ? formatBytes(beforeSize) : `${formatBytes(beforeSize)} → ${formatBytes(afterSize)}`
   const tails: ResultTail[] = []
   if (status === "done" && changePercent !== undefined) {
     tails.push({
@@ -248,7 +228,7 @@ function buildPreviewListItem(filePath: string, status: CompressionStatus, chang
   return {
     icon: getPreviewIcon(status),
     title: path.basename(filePath),
-    subtitle: path.dirname(filePath),
+    subtitle: sizes,
     tails
   }
 }
@@ -282,7 +262,9 @@ async function updateCompressionPreview(ctx: Context, resultId: string | undefin
       Id: resultId,
       Preview: {
         PreviewType: "list",
-        PreviewData: JSON.stringify(buildPreviewListData(files.map(file => ({ path: file.originalPath, status: file.status, changePercent: file.changePercent })))),
+        PreviewData: JSON.stringify(
+          buildPreviewListData(files.map(file => ({ path: file.originalPath, status: file.status, beforeSize: file.beforeSize, afterSize: file.afterSize, changePercent: file.changePercent })))
+        ),
         PreviewProperties: previewProperties
       }
     })
@@ -292,7 +274,7 @@ async function updateCompressionPreview(ctx: Context, resultId: string | undefin
   }
 }
 
-async function compressFiles(ctx: Context, filePaths: string[], resultId?: string): Promise<void> {
+async function compressFiles(ctx: Context, filePaths: string[], resultId?: string, values: Record<string, string> = {}): Promise<void> {
   const imageFiles = getSupportedImageFiles(filePaths)
   if (imageFiles.length === 0) {
     await api.Notify(ctx, await tr(ctx, "no_compressible_images_notify"))
@@ -306,7 +288,14 @@ async function compressFiles(ctx: Context, filePaths: string[], resultId?: strin
     return
   }
 
-  const settings = await getCompressionSettings(ctx)
+  for (const key of ["jpeg_quality", "webp_quality", "avif_quality"]) {
+    const value = values[key]
+    if (value !== undefined && (!/^\d+$/.test(value.trim()) || Number(value) > 100)) {
+      await api.Notify(ctx, await tr(ctx, "invalid_quality_notify"))
+      return
+    }
+  }
+  const settings = await getCompressionSettings(ctx, values)
   const compressionItems: CompressionItem[] = imageFiles.map(file => ({
     originalPath: file.path,
     outputPath: settings.replaceOriginal ? file.path : getCompressedOutputPath(file.path),
@@ -375,66 +364,22 @@ async function getPlatformBinary(ctx: Context): Promise<PlatformBinary> {
   throw new Error(await tr(ctx, "unsupported_platform", { platform: process.platform, arch: process.arch }))
 }
 
-async function getCompressionSettings(ctx: Context): Promise<CompressionSettings> {
+async function getCompressionSettings(ctx: Context, values: Record<string, string>): Promise<CompressionSettings> {
   return {
     replaceOriginal: await getBooleanSetting(ctx, "replace_original", true),
     stripMetadata: await getBooleanSetting(ctx, "strip_metadata", false),
-    threads: await getOptionalPositiveIntegerSetting(ctx, "threads"),
-    resize: (await getSetting(ctx, "resize", "")).trim(),
-    resizePolicy: normalizeResizePolicy(await getSetting(ctx, "resize_policy", "default")),
-    jpegQuality: await getIntegerSetting(ctx, "jpeg_quality", 75, 0, 100),
-    pngEffort: await getIntegerSetting(ctx, "png_effort", 2, 0, 6),
-    pngInterlace: await getBooleanSetting(ctx, "png_interlace", false),
-    webpQuality: await getIntegerSetting(ctx, "webp_quality", 75, 0, 100),
-    webpLossless: await getBooleanSetting(ctx, "webp_lossless", false),
-    avifQuality: await getIntegerSetting(ctx, "avif_quality", 50, 0, 100),
-    avifSpeed: await getIntegerSetting(ctx, "avif_speed", 6, 1, 10)
+    resize: (values.resize || "").trim(),
+    jpegQuality: values.jpeg_quality === undefined ? 75 : Number(values.jpeg_quality),
+    pngEffort: 2,
+    webpQuality: values.webp_quality === undefined ? 75 : Number(values.webp_quality),
+    avifQuality: values.avif_quality === undefined ? 50 : Number(values.avif_quality),
+    avifSpeed: 6
   }
-}
-
-async function getSetting(ctx: Context, key: string, defaultValue: string): Promise<string> {
-  if (typeof api.GetSetting !== "function") {
-    return defaultValue
-  }
-
-  const value = await api.GetSetting(ctx, key)
-  return value === "" ? defaultValue : value
 }
 
 async function getBooleanSetting(ctx: Context, key: string, defaultValue: boolean): Promise<boolean> {
-  const value = (await getSetting(ctx, key, String(defaultValue))).trim().toLowerCase()
-  return value === "true" || value === "1" || value === "yes"
-}
-
-async function getIntegerSetting(ctx: Context, key: string, defaultValue: number, min: number, max: number): Promise<number> {
-  const parsed = Number.parseInt(await getSetting(ctx, key, String(defaultValue)), 10)
-  if (!Number.isFinite(parsed)) {
-    return defaultValue
-  }
-
-  return Math.min(Math.max(parsed, min), max)
-}
-
-async function getOptionalPositiveIntegerSetting(ctx: Context, key: string): Promise<number | undefined> {
-  const value = (await getSetting(ctx, key, "")).trim()
-  if (!value) {
-    return undefined
-  }
-
-  const parsed = Number.parseInt(value, 10)
-  if (!Number.isFinite(parsed) || parsed <= 0) {
-    return undefined
-  }
-
-  return parsed
-}
-
-function normalizeResizePolicy(value: string): CompressionSettings["resizePolicy"] {
-  if (value === "downscale" || value === "upscale") {
-    return value
-  }
-
-  return "default"
+  const value = typeof api.GetSetting === "function" ? await api.GetSetting(ctx, key) : ""
+  return ["true", "1", "yes"].includes((value || String(defaultValue)).trim().toLowerCase())
 }
 
 function buildRimageArgs(codec: string, settings: CompressionSettings, files: string[]): string[] {
@@ -442,31 +387,16 @@ function buildRimageArgs(codec: string, settings: CompressionSettings, files: st
   if (settings.stripMetadata) {
     args.push("-x")
   }
-  if (settings.threads) {
-    args.push("-t", String(settings.threads))
-  }
   if (settings.resize) {
     args.push("--resize", settings.resize)
-    if (settings.resizePolicy === "downscale") {
-      args.push("--downscale", "--no-upscale")
-    } else if (settings.resizePolicy === "upscale") {
-      args.push("--upscale", "--no-downscale")
-    }
   }
 
   if (codec === "mozjpeg") {
     args.push("--quality", String(settings.jpegQuality))
   } else if (codec === "oxipng") {
     args.push("--effort", String(settings.pngEffort))
-    if (settings.pngInterlace) {
-      args.push("--interlace")
-    }
   } else if (codec === "webp") {
-    if (settings.webpLossless) {
-      args.push("--lossless")
-    } else {
-      args.push("--quality", String(settings.webpQuality))
-    }
+    args.push("--quality", String(settings.webpQuality))
   } else if (codec === "avif") {
     args.push("--quality", String(settings.avifQuality), "--speed", String(settings.avifSpeed))
   }
