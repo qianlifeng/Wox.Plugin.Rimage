@@ -6,6 +6,9 @@
   "Author": "qianlifeng",
   "Version": "0.1.3",
   "MinWoxVersion": "2.5.2",
+  "Lifecycle": {
+    "Mode": "on_demand"
+  },
   "Runtime": "nodejs",
   "Website": "https://github.com/qianlifeng/Wox.Plugin.Rimage",
   "Entry": "index.js",
