@@ -1,3 +1,4 @@
+import { actionIcons } from "./actionIcons"
 import { ActionContext, Context, Plugin, PluginInitParams, PublicAPI, Query, Result, ResultTail, WoxImage, WoxPreviewListData, WoxPreviewListItem } from "@wox-launcher/wox-plugin"
 import { spawn } from "child_process"
 import fs from "fs"
@@ -104,6 +105,7 @@ export const plugin = {
         Actions: [
           {
             Name: await tr(ctx, "compress_action"),
+            Icon: actionIcons.execute,
             IsDefault: true,
             PreventHideAfterAction: true,
             ContextData: {
@@ -117,6 +119,7 @@ export const plugin = {
           {
             Type: "form",
             Name: await tr(ctx, "custom_compress_action"),
+            Icon: actionIcons.edit,
             PreventHideAfterAction: true,
             Form: await buildCompressionForm(ctx, imageFiles),
             ContextData: { files: JSON.stringify(imageFiles.map(file => file.path)) },
